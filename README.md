@@ -1,10 +1,10 @@
 # EchoMe
 
-**Türkçe ve İngilizce metinden konuşma üreten yerel bir stüdyo.**
+**Türkçe metinden konuşma üreten yerel bir stüdyo.**
 
 EchoMe, [Chatterbox Multilingual TTS](https://github.com/resemble-ai/chatterbox)
-modelini modern bir web arayüzüne sarar. Bir metin yaz, Türkçe veya İngilizce
-seç, istersen kendi sesinden kısa bir referans yükle; ardından üretilen sesi
+modelini modern bir web arayüzüne sarar. Türkçe bir metin yaz,
+istersen kendi sesinden kısa bir referans yükle; ardından üretilen sesi
 tarayıcıda dinle veya WAV olarak indir.
 
 Yerel kurulumda model bilgisayarında çalışır; isteğe bağlı referans sesin ve
@@ -13,9 +13,9 @@ dosyalar o sunucuya gönderilir. Modelin ilk indirilmesi için internet gerekir.
 
 ## Ekran görüntüsü
 
-![EchoMe'nin bu sürümünde metin alanı, dil ve referans seçimi, üç ayar, oynatıcı ve geçmiş](assets/ekran-goruntusu.jpg)
+![EchoMe arayüzünün önceki ekran görüntüsü: metin, referans, ayarlar, oynatıcı ve geçmiş](assets/ekran-goruntusu.jpg)
 
-*Bu sürümün arayüzü: solda metin ve ses ayarları, sağda WAV oynatıcı ve son üretimler.*
+*Önceki ekran görüntüsü: güncel arayüzde dil seçimi yoktur; geçmişte çöp kovası simgeleri bulunur.*
 
 ## Hızlı kullanım
 
@@ -30,7 +30,8 @@ dosyalar o sunucuya gönderilir. Modelin ilk indirilmesi için internet gerekir.
    İlk çalıştırma bağımlılıkları/modeli indirip yükleyebilir.
 2. [http://127.0.0.1:8760](http://127.0.0.1:8760) adresine git ve **Model hazır**
    durumunu bekle.
-3. **Konuşma metni** alanına metnini yaz; **TR Türkçe** veya **EN English** seç.
+3. **Konuşma metni** alanına Türkçe metnini yaz. Arayüz dili ve varsayılan
+   konuşma dili Türkçedir; dil seçimi gösterilmez.
 4. İstersen izinli, temiz bir **referans ses** yükle. Boş bırakırsan
    Chatterbox'un kendi varsayılan sesi kullanılır. Bu sürümde ayrıca
    kadın/erkek hazır ses veya duraklama profili seçimi yoktur.
@@ -38,6 +39,8 @@ dosyalar o sunucuya gönderilir. Modelin ilk indirilmesi için internet gerekir.
    **Temperature 0.80** bırak; **Ses üret** düğmesine bas.
 6. İş bitince sağdaki oynatıcıdan dinle veya **WAV indir**. Kayıtlar
    `outputs/` klasörüne yazılır ve **Son üretimler** bölümünde görünür.
+   Geçmiş satırındaki çöp kovası simgesine tıklayınca o kaydın WAV ve JSON
+   dosyaları doğrudan silinir.
 
 > **Ses kalitesi notu:** Bu temel sürüm, bölümleri yeniden denemeden
 > birleştirir. Model bazı metinlerde anlamsız ses, tekrar veya eksik kelime
@@ -52,7 +55,7 @@ dosyalar o sunucuya gönderilir. Modelin ilk indirilmesi için internet gerekir.
 - [Öne çıkanlar](#öne-çıkanlar)
 - [Arayüz rehberi](#arayüz-rehberi)
   - [Konuşma metni](#1-konuşma-metni)
-  - [Dil](#2-dil--language_id)
+  - [Dil (API)](#2-dil--language_id)
   - [Referans ses](#3-referans-ses--audio_prompt_path)
   - [Exaggeration](#4-exaggeration)
   - [CFG weight](#5-cfg-weight)
@@ -114,15 +117,10 @@ Seslendirilecek metni buraya yazarsın.
 
 ### 2. Dil · `language_id`
 
-Modelin hangi dilde konuşacağını belirler.
-
-- **TR — Türkçe** (varsayılan)
-- **EN — English**
-
-Bu değer doğrudan `model.generate(..., language_id="tr")` çağrısına gider.
+Web arayüzü Türkçedir ve üretimde `tr` kullanır; dil seçimi gösterilmez.
+API istemcileri `language_id=en` göndererek İngilizce ses üretebilir.
 Referans sesin dili ile metnin dili aynı olmak zorunda değildir; ancak en doğal
-sonuç için ikisini uyumlu tutmak iyidir. Türkçe metinde `en` seçmek telaffuzu
-bozar.
+sonuç için ikisini uyumlu tutmak iyidir.
 
 ### 3. Referans ses · `audio_prompt_path`
 
@@ -221,7 +219,7 @@ başlar. Mac'te tipik hız: 5 saniyelik ses için ~25–50 saniye.
 - **▶ / ❚❚** — oynat / duraklat
 - **Dalga formu** — dosyanın gerçek genliğinden çizilir
 - **Konum çubuğu** — istediğin yere atla; süre `0:00 / 0:06` biçiminde
-- **Etiketler** — dil, süre, `ex`, `cfg`, `temp`, `klon ses` / `varsayılan ses`
+- **Etiketler** — dil, süre, `ex`, `cfg`, `temp` ve kullanıldıysa `klon ses`
 - **WAV indir** — 24 kHz 16-bit PCM, `echome_YYYYMMDD_HHMMSS.wav`
 - **Yeni sekmede aç** — sesi tarayıcının kendi oynatıcısında açar
 
@@ -230,7 +228,7 @@ başlar. Mac'te tipik hız: 5 saniyelik ses için ~25–50 saniye.
 Son üretimler en yeniden eskiye listelenir.
 
 - Bir kayda tıkla → oynatıcıya yüklenir.
-- **×** → kaydı hem listeden hem diskten siler.
+- **Çöp kovası** → kaydı onay istemeden hem listeden hem diskten siler.
 - Her satırda metin önizlemesi, dil, süre ve ne kadar önce üretildiği görünür.
 - Geçmiş `outputs/` klasöründeki `.wav` + `.json` çiftlerinden okunur; sunucu
   yeniden başlasa da korunur.
@@ -241,7 +239,7 @@ Son üretimler en yeniden eskiye listelenir.
 
 | Arayüz | API alanı | Varsayılan | Aralık | Adım | Etki |
 | --- | --- | --- | --- | --- | --- |
-| Dil | `language_id` | `tr` | `tr`, `en` | — | Konuşma dili |
+| Dil (API) | `language_id` | `tr` | `tr`, `en` | — | Arayüzde seçim yok; konuşma dili Türkçe |
 | Referans ses | `reference` | yok | WAV/MP3/FLAC/OGG/M4A, ≤30 MB | — | Ses klonu |
 | Exaggeration | `exaggeration` | `0.50` | 0.25 – 2.00 | 0.01 | Duygu yoğunluğu |
 | CFG weight | `cfg_weight` | `0.50` | 0.20 – 1.00 | 0.01 | Metne/referansa bağlılık |

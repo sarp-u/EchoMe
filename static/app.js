@@ -13,14 +13,12 @@ const ICONS = {
   play: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.5 5.6v12.8a1 1 0 0 0 1.5.87l10-6.4a1 1 0 0 0 0-1.74l-10-6.4a1 1 0 0 0-1.5.87Z" fill="currentColor"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 7h15M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7M7 7l.9 11.1c.1.9.8 1.6 1.7 1.6h4.8c.9 0 1.6-.7 1.7-1.6L17 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  check: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
 const el = {
   text: $('#text'),
   charCount: $('#charCount'),
   clearText: $('#clearText'),
-  langButtons: $$('.segmented button'),
   dropzone: $('#dropzone'),
   refInput: $('#refInput'),
   dropEmpty: $('#dropEmpty'),
@@ -66,7 +64,6 @@ const el = {
 const state = {
   status: 'loading',
   wasLoading: false,
-  lang: 'tr',
   reference: null,
   refUrl: null,
   refAudio: null,
@@ -169,7 +166,6 @@ function savePrefs() {
     localStorage.setItem(
       PREFS_KEY,
       JSON.stringify({
-        lang: state.lang,
         ex: el.exRange.value,
         cfg: el.cfgRange.value,
         temp: el.tempRange.value,
@@ -188,8 +184,6 @@ function loadPrefs() {
     prefs = {};
   }
 
-  if (prefs.lang === 'tr' || prefs.lang === 'en') setLang(prefs.lang, false);
-
   const apply = (range, number, raw) => {
     let value = parseDecimal(raw);
     if (!Number.isFinite(value)) return;
@@ -203,16 +197,6 @@ function loadPrefs() {
   apply(el.exRange, el.exNum, prefs.ex);
   apply(el.cfgRange, el.cfgNum, prefs.cfg);
   apply(el.tempRange, el.tempNum, prefs.temp);
-}
-
-function setLang(lang, persist = true) {
-  state.lang = lang;
-  el.langButtons.forEach((button) => {
-    const active = button.dataset.lang === lang;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
-  if (persist) savePrefs();
 }
 
 /* ------------------------------------------------------------------ sliders */
@@ -473,7 +457,7 @@ async function generate() {
 
   const form = new FormData();
   form.append('text', text);
-  form.append('language_id', state.lang);
+  form.append('language_id', 'tr');
   form.append('exaggeration', parseFloat(el.exRange.value).toFixed(2));
   form.append('cfg_weight', parseFloat(el.cfgRange.value).toFixed(2));
   form.append('temperature', parseFloat(el.tempRange.value).toFixed(2));
@@ -703,6 +687,7 @@ function disposeAudio() {
 }
 
 function resetPlayer() {
+  state.loadToken += 1;
   disposeAudio();
   state.clip = null;
   state.audioBuffer = null;
@@ -845,6 +830,22 @@ function highlightHistory() {
   });
 }
 
+async function deleteRecording(item, button) {
+  if (!item?.id || button.disabled) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/outputs/${item.id}`, { method: 'DELETE' });
+    if (!response.ok) throw new Error();
+    if (state.clip?.id === item.id) resetPlayer();
+    toast('Kayıt silindi.', 'info');
+    await loadHistory();
+  } catch {
+    toast('Kayıt silinemedi.', 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function makeHistoryItem(item) {
   const li = document.createElement('li');
   li.className = 'hist-item';
@@ -884,36 +885,13 @@ function makeHistoryItem(item) {
 
   const del = document.createElement('button');
   del.type = 'button';
-  del.className = 'icon-btn danger';
+  del.className = 'icon-btn hist-delete';
   del.innerHTML = ICONS.trash;
-  del.title = 'Sil';
+  del.title = 'Kaydı sil';
   del.setAttribute('aria-label', 'Kaydı sil');
-  del.addEventListener('click', async (event) => {
+  del.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (del.dataset.confirm !== '1') {
-      del.dataset.confirm = '1';
-      del.classList.add('confirming');
-      del.innerHTML = ICONS.check;
-      del.title = 'Silmek için tekrar tıkla';
-      clearTimeout(del._timer);
-      del._timer = setTimeout(() => {
-        del.dataset.confirm = '';
-        del.classList.remove('confirming');
-        del.innerHTML = ICONS.trash;
-        del.title = 'Sil';
-      }, 3000);
-      return;
-    }
-    clearTimeout(del._timer);
-    try {
-      const response = await fetch(`/api/outputs/${item.id}`, { method: 'DELETE' });
-      if (!response.ok) throw new Error();
-      if (state.clip?.id === item.id) resetPlayer();
-      toast('Kayıt silindi.', 'info');
-      await loadHistory();
-    } catch {
-      toast('Kayıt silinemedi.', 'error');
-    }
+    deleteRecording(item, del);
   });
 
   actions.append(download, del);
@@ -984,11 +962,6 @@ function init() {
   loadPrefs();
   setRangeFill(el.seek);
   updateCharCount();
-
-  // Language
-  el.langButtons.forEach((button) => {
-    button.addEventListener('click', () => setLang(button.dataset.lang));
-  });
 
   // Text
   el.text.addEventListener('input', updateCharCount);

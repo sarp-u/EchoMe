@@ -45,7 +45,7 @@
         <div class="card-head">
           <div>
             <h2 id="composerTitle">Metin ve ayarlar</h2>
-            <p class="card-sub">Metnini yaz, sesini seç, üretmeye başla.</p>
+            <p class="card-sub">Metnini yaz, istersen referans ses ekle, üretmeye başla.</p>
           </div>
         </div>
 
@@ -70,17 +70,6 @@
             <div class="textarea-glow" aria-hidden="true"></div>
           </div>
           <p class="hint">Uzun metinler otomatik olarak cümle sınırlarından bölünüp birleştirilir.</p>
-        </div>
-
-        <div class="field">
-          <div class="label-row">
-            <span class="label" id="langLabel">Dil</span>
-            <span class="hint inline">language_id</span>
-          </div>
-          <div class="segmented" role="group" aria-labelledby="langLabel">
-            <button type="button" data-lang="tr" class="active" aria-pressed="true"><span class="flag">TR</span> Türkçe</button>
-            <button type="button" data-lang="en" aria-pressed="false"><span class="flag">EN</span> English</button>
-          </div>
         </div>
 
         <div class="field">
@@ -200,7 +189,7 @@
               </svg>
             </div>
             <strong>Henüz bir kayıt yok</strong>
-            <p>Metnini yaz, dilini seç ve ilk sesini üret.</p>
+            <p>Metnini yaz ve ilk sesini üret.</p>
           </div>
 
           <div class="player" id="player" hidden>
@@ -240,7 +229,7 @@
             <h2 id="historyTitle">Son üretimler</h2>
             <span class="tag" id="histCount">0</span>
           </div>
-          <div id="historyEmpty" class="history-empty">Bu oturumda ürettiğin sesler burada listelenir.</div>
+          <div id="historyEmpty" class="history-empty">Ürettiğin sesler burada listelenir.</div>
           <ul class="history-list" id="historyList"></ul>
         </section>
       </aside>

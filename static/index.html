@@ -120,19 +120,7 @@
               </div>
             </div>
           </div>
-
-          <div class="voice-pick" id="voicePick">
-            <div class="label-row">
-              <span class="label" id="voiceLabel">Referans yoksa kullanılacak ses</span>
-              <span class="hint inline">demo</span>
-            </div>
-            <div class="segmented compact" role="group" aria-labelledby="voiceLabel">
-              <button type="button" data-voice="default" class="active" aria-pressed="true">Varsayılan</button>
-              <button type="button" data-voice="female" aria-pressed="false">Kadın</button>
-              <button type="button" data-voice="male" aria-pressed="false">Erkek</button>
-            </div>
-            <p class="hint" id="voiceHint">Kadın ve erkek demo sesleri cihazında bir kez oluşturulur. En iyi sonuç için kendi referansını yükle.</p>
-          </div>
+          <p class="hint">Boş bırakırsan modelin varsayılan sesi kullanılır.</p>
         </div>
 
         <div class="sliders">
@@ -153,17 +141,15 @@
             <input type="range" id="cfgRange" min="0.2" max="1" step="0.01" value="0.50" aria-label="CFG weight" />
             <p class="hint">Ses benzerliği / rehberlik · 0.20 – 1.00</p>
           </div>
+
           <div class="slider-field">
             <div class="label-row">
               <label for="tempRange">Temperature</label>
               <input class="value-input" id="tempNum" type="number" min="0.05" max="5" step="0.01" value="0.80" inputmode="decimal" aria-label="Temperature değeri" />
             </div>
             <input type="range" id="tempRange" min="0.05" max="5" step="0.01" value="0.80" aria-label="Temperature" />
-            <p class="hint">Örnekleme çeşitliliği · 0.05 – 5.00</p>
+            <p class="hint">Rastgelelik / çeşitlilik · 0.05 – 5.00</p>
           </div>
-        </div>
-        <div class="preset-field">
-          <button type="button" class="link-btn" id="expressivePreset">Önerilen ifadeli ayarları uygula</button>
         </div>
 
         <div class="actions">

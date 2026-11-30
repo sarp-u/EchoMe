@@ -42,8 +42,7 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 OUTPUTS_DIR = BASE_DIR / "outputs"
 UPLOADS_DIR = BASE_DIR / "uploads"
-VOICES_DIR = BASE_DIR / "voices"
-for _dir in (OUTPUTS_DIR, UPLOADS_DIR, VOICES_DIR):
+for _dir in (OUTPUTS_DIR, UPLOADS_DIR):
     _dir.mkdir(parents=True, exist_ok=True)
 
 logging.basicConfig(
@@ -63,46 +62,6 @@ ALLOWED_REFERENCE_EXTS = {
 }
 OUTPUT_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 REFERENCE_SAMPLE_RATE = 24_000
-
-# Built-in demo voices. Chatterbox ships a single default voice, so a male /
-# female choice needs a short reference clip. On macOS we generate those once
-# with the system voices and keep them in `voices/` (gitignored). The clips are
-# not redistributed with the repo; every install creates its own.
-VOICE_LABELS = {
-    "default": "Varsayılan",
-    "female": "Kadın",
-    "male": "Erkek",
-    "custom": "Özel referans",
-}
-BUILTIN_VOICE_IDS = ("default", "female", "male")
-_VOICE_SPECS: dict[str, dict[str, Any]] = {
-    "female": {
-        "candidates": [
-            ("Yelda", "tr"),
-            ("Samantha", "en"),
-            ("Karen", "en"),
-            ("Moira", "en"),
-        ],
-    },
-    "male": {
-        "candidates": [
-            ("Daniel", "en"),
-            ("Alex", "en"),
-            ("Fred", "en"),
-        ],
-    },
-}
-_VOICE_TEXTS = {
-    "tr": (
-        "Merhaba! Ben EchoMe'nin demo sesiyim. Metinlerinizi doğal, akıcı ve "
-        "duygu dolu bir şekilde seslendiririm. Hadi, birlikte deneyelim!"
-    ),
-    "en": (
-        "Hello! I am an EchoMe demo voice. I read your texts naturally, clearly, "
-        "and with expression. Let's try it together!"
-    ),
-}
-_VOICE_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -238,101 +197,48 @@ def _public_job(job: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
-# Chatterbox does not understand stage directions. In particular,
-# "[0.3s durak]" was being passed to the model as words to pronounce.
-_PAUSE_INSTRUCTION = re.compile(
-    r"[ \t]*\[\s*(?:"
-    r"(?:\d+(?:[.,]\d+)?\s*(?:s|sn|sec)\s*)?(?:durak(?:lama)?|pause)"
-    r"|(?:durak(?:lama)?|pause)\s*(?:\d+(?:[.,]\d+)?\s*(?:s|sn|sec))?"
-    r")\s*\][ \t]*([.!?])?",
-    re.IGNORECASE,
-)
-def _normalise_speech_text(text: str) -> str:
-    """Clean unsupported stage directions without creating artificial pauses."""
-    def replace_pause(match: re.Match[str]) -> str:
-        return f"{match.group(1) or ''} "
-
-    text = _PAUSE_INSTRUCTION.sub(replace_pause, text)
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = text.replace("...", "…")
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r" *\n *", "\n", text)
-    # Space after sentence punctuation, but never inside 3.14 / 1,5 / 12:30.
-    text = re.sub(r"([.!?…])(?=[^\s\d.!?…])", r"\1 ", text)
-    text = re.sub(r",(?=[^\s\d])", ", ", text)
-    text = re.sub(r"([;:])(?=[^\s\d])", r"\1 ", text)
-    return text.strip()
 
 
-def _split_long_unit(unit: str, max_chars: int) -> list[str]:
-    """Split an over-long sentence so no call exceeds the model's token cap."""
-    pieces: list[str] = []
-    rest = unit.strip()
-    while len(rest) > max_chars:
-        cut = rest.rfind(", ", 0, max_chars)
-        if cut < max_chars * 0.45:
-            cut = rest.rfind(" ", 0, max_chars)
-        if cut <= 0:
-            cut = max_chars
-        piece = rest[:cut].strip()
-        if piece:
-            pieces.append(piece)
-        rest = rest[cut:].strip()
-    if rest:
-        pieces.append(rest)
-    return pieces
+def chunk_text(text: str, max_chars: int = 210) -> list[str]:
+    """Split text on sentence boundaries so each synthesis call stays short.
 
-
-def _cap_segments(
-    segments: list[str], max_segments: int = 40, max_chars: int = 210
-) -> list[str]:
-    """Merge adjacent segments when a very long text would create too many calls.
-
-    Short, typical inputs are untouched. For 6000-character articles this keeps
-    generation time bounded; the model still sees the punctuation inside the
-    merged chunk keeps its punctuation for the model.
+    Chatterbox caps generation at 1000 speech tokens, so long paragraphs would
+    otherwise be truncated. ~210 characters keeps each segment comfortably
+    inside that limit while still sounding natural.
     """
-    while len(segments) > max_segments:
-        best_index: Optional[int] = None
-        best_length: Optional[int] = None
-        for index in range(len(segments) - 1):
-            combined = len(segments[index]) + 1 + len(segments[index + 1])
-            if combined > max_chars:
-                continue
-            if best_length is None or combined < best_length:
-                best_length = combined
-                best_index = index
-        if best_index is None:
-            break
-        segments[best_index] = f"{segments[best_index]} {segments[best_index + 1]}"
-        del segments[best_index + 1]
-    return segments
-
-
-def build_segments(text: str, max_chars: int = 210) -> list[str]:
-    """Split long text for the model; do not add silence between segments."""
-    text = _normalise_speech_text(text)
+    text = re.sub(r"\s+", " ", text).strip()
     if not text:
         return []
 
-    segments: list[str] = []
-    paragraphs = re.split(r"\n\s*\n+", text)
+    units: list[str] = []
+    for sentence in _SENTENCE_SPLIT.split(text):
+        sentence = sentence.strip()
+        while len(sentence) > max_chars:
+            cut = sentence.rfind(", ", 0, max_chars)
+            if cut < max_chars * 0.45:
+                cut = sentence.rfind(" ", 0, max_chars)
+            if cut <= 0:
+                cut = max_chars
+            piece = sentence[:cut].strip()
+            if piece:
+                units.append(piece)
+            sentence = sentence[cut:].strip()
+        if sentence:
+            units.append(sentence)
 
-    for paragraph in paragraphs:
-        lines = [line.strip() for line in paragraph.split("\n") if line.strip()]
-        for line in lines:
-            line = re.sub(r"\s+", " ", line).strip()
-            if not line:
-                continue
+    chunks: list[str] = []
+    for unit in units:
+        if chunks and len(chunks[-1]) + 1 + len(unit) <= max_chars:
+            chunks[-1] = f"{chunks[-1]} {unit}"
+        else:
+            chunks.append(unit)
 
-            for sentence in _SENTENCE_SPLIT.split(line):
-                sentence = sentence.strip()
-                if not sentence:
-                    continue
-                segments.extend(_split_long_unit(sentence, max_chars))
+    # Fold a trailing crumb into the previous chunk when possible.
+    if len(chunks) > 1 and len(chunks[-1]) < 20:
+        tail = chunks.pop()
+        chunks[-1] = f"{chunks[-1]} {tail}"
 
-    segments = _cap_segments(segments, max_segments=40, max_chars=max_chars)
-    return segments
+    return [c for c in chunks if c.strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -395,110 +301,6 @@ def normalize_reference(src: Path) -> tuple[Path, float]:
         raise
 
 
-def _say_voice_names() -> set[str]:
-    """Names installed in the macOS `say` voice list."""
-    try:
-        proc = subprocess.run(
-            ["say", "-v", "?"], capture_output=True, text=True, timeout=20
-        )
-        return {
-            line.split()[0]
-            for line in proc.stdout.splitlines()
-            if line.strip() and not line.startswith(" ")
-        }
-    except Exception:
-        return set()
-
-
-def _generate_builtin_voice(voice_name: str, language: str, dst: Path) -> None:
-    """Render a short reference clip with a macOS system voice."""
-    tmp = dst.with_name(f".{dst.stem}-{uuid.uuid4().hex[:6]}.aiff")
-    wav_tmp = dst.with_name(f".{dst.stem}-{uuid.uuid4().hex[:6]}.wav")
-    try:
-        proc = subprocess.run(
-            [
-                "say",
-                "-v",
-                voice_name,
-                "-r",
-                "170",
-                "-o",
-                str(tmp),
-                _VOICE_TEXTS.get(language, _VOICE_TEXTS["en"]),
-            ],
-            capture_output=True,
-            timeout=90,
-        )
-        if proc.returncode != 0:
-            detail = (proc.stderr or b"").decode("utf-8", "ignore").strip()
-            raise RuntimeError(detail[:200] or "say komutu başarısız oldu.")
-
-        import librosa
-        import numpy as np
-        import soundfile as sf
-
-        samples, _ = librosa.load(str(tmp), sr=REFERENCE_SAMPLE_RATE, mono=True)
-        if samples.size == 0:
-            raise ValueError("Demo ses boş üretildi.")
-        samples, _ = librosa.effects.trim(samples, top_db=35)
-        samples = samples[: int(REFERENCE_SAMPLE_RATE * 12)]
-        peak = float(np.max(np.abs(samples))) if samples.size else 0.0
-        if peak > 0:
-            samples = samples * (0.89 / peak)
-        sf.write(str(wav_tmp), samples, REFERENCE_SAMPLE_RATE, subtype="PCM_16")
-        wav_tmp.replace(dst)
-    finally:
-        tmp.unlink(missing_ok=True)
-        wav_tmp.unlink(missing_ok=True)
-
-
-def builtin_voice_path(voice_id: str) -> Optional[Path]:
-    if voice_id not in _VOICE_SPECS:
-        return None
-    path = VOICES_DIR / f"{voice_id}.wav"
-    if path.exists() and path.stat().st_size > 1024:
-        return path
-    return None
-
-
-def ensure_builtin_voice(voice_id: str) -> Optional[Path]:
-    """Create one demo voice if needed. Returns None when `say` is absent."""
-    path = builtin_voice_path(voice_id)
-    if path is not None or voice_id not in _VOICE_SPECS:
-        return path
-    if sys.platform != "darwin" or shutil.which("say") is None:
-        return None
-
-    with _VOICE_LOCK:
-        path = builtin_voice_path(voice_id)
-        if path is not None:
-            return path
-        available = _say_voice_names()
-        for name, language in _VOICE_SPECS[voice_id]["candidates"]:
-            if name not in available:
-                continue
-            try:
-                _generate_builtin_voice(name, language, VOICES_DIR / f"{voice_id}.wav")
-                log.info("Demo %s voice created with `say -v %s`.", voice_id, name)
-                return builtin_voice_path(voice_id)
-            except Exception as exc:
-                log.warning("Demo %s voice via %s failed: %s", voice_id, name, exc)
-        log.warning("No usable macOS voice found for demo %s voice.", voice_id)
-        return None
-
-
-def ensure_builtin_voices() -> None:
-    for voice_id in _VOICE_SPECS:
-        ensure_builtin_voice(voice_id)
-
-
-def _audio_duration(path: Path) -> float:
-    import soundfile as sf
-
-    info = sf.info(str(path))
-    return float(info.frames) / float(info.samplerate)
-
-
 def _cleanup_stale_uploads() -> None:
     cutoff = time.time() - 24 * 3600
     try:
@@ -513,136 +315,6 @@ def _cleanup_stale_uploads() -> None:
 # Generation worker
 # ---------------------------------------------------------------------------
 
-_ALIGNMENT_LOG = logging.getLogger(
-    "chatterbox.models.t3.inference.alignment_stream_analyzer"
-)
-
-
-class _GenerationWarningCapture(logging.Handler):
-    """Collect the model's ending warnings for one attempt."""
-
-    def __init__(self) -> None:
-        super().__init__(level=logging.WARNING)
-        self.token_repetition = False
-        self.long_tail = False
-
-    def emit(self, record: logging.LogRecord) -> None:
-        message = record.getMessage()
-        if "Detected 2x repetition of token" in message:
-            self.token_repetition = True
-        if "long_tail=tensor(True)" in message:
-            self.long_tail = True
-
-
-def _tail_artifact_seconds(samples: Any, sr: int) -> tuple[float, float]:
-    """Estimate noisy and unusually quiet stretches near the end of a take.
-
-    This is deliberately conservative: ordinary final fricatives and short
-    decays must not trigger a retry. It does not locate a safe speech cut.
-    """
-    import numpy as np
-    from scipy.signal import stft
-
-    if len(samples) < 2 * sr:
-        return 0.0, 0.0
-    window = samples[-int(2.2 * sr):]
-    freqs, _, spectrum = stft(window, fs=sr, nperseg=1024, noverlap=512)
-    power = np.abs(spectrum) ** 2
-    total = power.sum(axis=0)
-    level = np.sqrt(total)
-    low = power[freqs < 120].sum(axis=0) / (total + 1e-12)
-    high = power[freqs >= 5500].sum(axis=0) / (total + 1e-12)
-    noisy = (level > 0.0003) & (level < 0.012) & ((low > 0.55) | (high > 0.45))
-    quiet = level < 0.003
-    longest_quiet = 0
-    run = 0
-    for frame in quiet:
-        run = run + 1 if frame else 0
-        longest_quiet = max(longest_quiet, run)
-    frame_seconds = 512 / sr
-    return float(noisy.sum() * frame_seconds), longest_quiet * frame_seconds
-
-
-def _candidate_quality(wav: Any, segment: str, sr: int) -> tuple[float, bool]:
-    """Rank candidates by basic audio health, not perceived speech quality."""
-    import numpy as np
-
-    samples = wav.detach().cpu().float().numpy().reshape(-1)
-    if not samples.size or not np.isfinite(samples).all():
-        return float("-inf"), True
-    duration = samples.size / sr
-    expected = max(0.6, len(segment.split()) / 2.6)
-    coverage = min(duration / expected, 1.15)
-    overlong = max(0.0, duration / expected - 1.5)
-    rms = float(np.sqrt(np.mean(samples * samples)))
-    peak = float(np.max(np.abs(samples)))
-    noisy, quiet = _tail_artifact_seconds(samples, sr)
-    suspect_tail = noisy >= 0.8 or quiet >= 1.3
-    suspect = suspect_tail or rms < 0.001 or peak >= 0.98
-    score = (
-        coverage - overlong - noisy - max(0.0, quiet - 0.7)
-        - (0.8 if rms < 0.001 else 0) - (0.8 if peak >= 0.98 else 0)
-    )
-    return score, suspect
-
-
-def _generate_checked_segment(
-    model: Any,
-    segment: str,
-    language_id: str,
-    exaggeration: float,
-    cfg_weight: float,
-    temperature: float,
-    cancel: threading.Event,
-    sr: int = REFERENCE_SAMPLE_RATE,
-) -> tuple[Any, int, bool]:
-    """Try alternate sampling on token loops, then keep the best available take.
-
-    A take without a token loop or a suspicious audio tail wins immediately.
-    Otherwise pick the least suspect *usable* take and flag it if still risky.
-    This heuristic cannot guarantee that the fallback sounds natural.
-    """
-    candidates: list[tuple[float, Any, bool]] = []
-    for attempt in range(3):
-        if cancel.is_set():
-            raise JobCancelled()
-        warnings = _GenerationWarningCapture()
-        _ALIGNMENT_LOG.addHandler(warnings)
-        try:
-            wav = model.generate(
-                segment,
-                language_id=language_id,
-                audio_prompt_path=None,
-                exaggeration=exaggeration if attempt == 0 else min(exaggeration, 0.75),
-                cfg_weight=cfg_weight if attempt == 0 else max(cfg_weight, 0.45),
-                temperature=temperature,
-                min_p=(0.05, 0.10, 0.05)[attempt],
-                top_p=(1.0, 0.90, 0.95)[attempt],
-            )
-        finally:
-            _ALIGNMENT_LOG.removeHandler(warnings)
-
-        score, suspect = _candidate_quality(wav, segment, sr)
-        if not warnings.token_repetition and not suspect:
-            return wav, attempt, False
-        if score != float("-inf"):
-            rank = score - (1.0 if warnings.token_repetition else 0.0)
-            rank -= 0.1 if warnings.long_tail else 0.0
-            candidates.append((rank, wav.detach().cpu(), warnings.token_repetition or suspect))
-        log.warning(
-            "Segment %r needs another take (attempt %d/3, token_loop=%s, "
-            "long_tail=%s, suspect_audio=%s, score=%.2f).",
-            segment[:48], attempt + 1, warnings.token_repetition,
-            warnings.long_tail, suspect, score,
-        )
-
-    if not candidates:
-        raise RuntimeError("Model bu bölüm için kullanılabilir bir ses üretemedi.")
-    score, best, risky = max(candidates, key=lambda item: item[0])
-    log.warning("Segment %r: using best available take (score %.2f).", segment[:48], score)
-    return best, 2, risky
-
-
 def _run_job(
     job: dict,
     text: str,
@@ -650,7 +322,6 @@ def _run_job(
     exaggeration: float,
     cfg_weight: float,
     temperature: float,
-    voice: str,
     reference: Optional[Path],
     reference_duration: Optional[float],
 ) -> None:
@@ -673,10 +344,10 @@ def _run_job(
             model = MODEL.model
             sr = MODEL.sr
 
-            segments = build_segments(text)
-            if not segments:
+            chunks = chunk_text(text)
+            if not chunks:
                 raise ValueError("Metin boş.")
-            job["chunks_total"] = len(segments)
+            job["chunks_total"] = len(chunks)
 
             if reference is not None:
                 job["stage"] = "Referans ses analiz ediliyor"
@@ -693,26 +364,25 @@ def _run_job(
             import torch
             import torchaudio as ta
 
-            parts: list[Any] = []
-            quality_retries = 0
-            quality_fallback_segments: list[int] = []
-            for index, segment in enumerate(segments):
+            parts = []
+            for index, chunk in enumerate(chunks):
                 if job["cancel"].is_set():
                     raise JobCancelled()
                 job["status"] = "generating"
-                job["stage"] = f"Segment {index + 1}/{len(segments)} üretiliyor"
-                job["progress"] = index / len(segments)
+                job["stage"] = f"Segment {index + 1}/{len(chunks)} üretiliyor"
+                job["progress"] = index / len(chunks)
 
-                wav, retries, used_warning = _generate_checked_segment(
-                    model, segment, language_id, exaggeration, cfg_weight, temperature,
-                    job["cancel"], sr,
+                wav = model.generate(
+                    chunk,
+                    language_id=language_id,
+                    audio_prompt_path=None,
+                    exaggeration=exaggeration,
+                    cfg_weight=cfg_weight,
+                    temperature=temperature,
                 )
-                quality_retries += retries
-                if used_warning:
-                    quality_fallback_segments.append(index + 1)
                 parts.append(wav.detach().cpu())
                 job["chunks_done"] = index + 1
-                job["progress"] = (index + 1) / len(segments)
+                job["progress"] = (index + 1) / len(chunks)
 
             if job["cancel"].is_set():
                 raise JobCancelled()
@@ -720,7 +390,16 @@ def _run_job(
             job["stage"] = "Ses birleştiriliyor"
             job["progress"] = 0.985
 
-            audio = torch.cat(parts, dim=-1)
+            if len(parts) == 1:
+                audio = parts[0]
+            else:
+                gap = torch.zeros((1, int(sr * 0.16)), dtype=parts[0].dtype)
+                pieces: list[Any] = []
+                for i, part in enumerate(parts):
+                    pieces.append(part)
+                    if i != len(parts) - 1:
+                        pieces.append(gap)
+                audio = torch.cat(pieces, dim=-1)
 
             out_path = OUTPUTS_DIR / f"{job_id}.wav"
             try:
@@ -751,13 +430,7 @@ def _run_job(
                 "exaggeration": round(exaggeration, 2),
                 "cfg_weight": round(cfg_weight, 2),
                 "temperature": round(temperature, 2),
-                "voice": voice,
-                "voice_label": VOICE_LABELS.get(voice, voice),
-                "chunks": len(segments),
-                "chunks_completed": len(parts),
-                "incomplete": False,
-                "quality_fallback_segments": quality_fallback_segments,
-                "quality_retries": quality_retries,
+                "chunks": len(chunks),
                 "reference_duration": round(reference_duration, 2) if reference_duration else None,
                 "created_at": created_at.isoformat(),
                 "elapsed": round(time.time() - job["created_at"], 1),
@@ -810,7 +483,6 @@ def _start_job(
     exaggeration: float,
     cfg_weight: float,
     temperature: float,
-    voice: str,
     reference: Optional[Path],
     reference_duration: Optional[float],
 ) -> dict:
@@ -841,7 +513,6 @@ def _start_job(
             exaggeration,
             cfg_weight,
             temperature,
-            voice,
             reference,
             reference_duration,
         ),
@@ -926,12 +597,6 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
 async def lifespan(app: FastAPI):
     _cleanup_stale_uploads()
     MODEL.start()
-    # Model loading runs in the background, so demo voices are created while
-    # the UI is still waiting for the model to become ready.
-    try:
-        ensure_builtin_voices()
-    except Exception as exc:  # pragma: no cover - best effort
-        log.warning("Demo voices could not be prepared: %s", exc)
     yield
 
 
@@ -955,14 +620,6 @@ async def api_status():
         "max_reference_mb": MAX_REFERENCE_BYTES // (1024 * 1024),
         "python": sys.version.split()[0],
         "outputs": len(_list_outputs(limit=999)),
-        "voices": [
-            {
-                "id": voice_id,
-                "label": VOICE_LABELS[voice_id],
-                "available": voice_id == "default" or builtin_voice_path(voice_id) is not None,
-            }
-            for voice_id in BUILTIN_VOICE_IDS
-        ],
     }
 
 
@@ -973,7 +630,6 @@ async def create_job(
     exaggeration: float = Form(0.5),
     cfg_weight: float = Form(0.5),
     temperature: float = Form(0.8),
-    voice: str = Form("default"),
     reference: Optional[UploadFile] = File(None),
 ):
     text = (text or "").strip()
@@ -992,12 +648,7 @@ async def create_job(
         raise HTTPException(status_code=400, detail="CFG weight 0.20 ile 1.00 arasında olmalı.")
     if not 0.05 <= temperature <= 5.0:
         raise HTTPException(status_code=400, detail="Temperature 0.05 ile 5.00 arasında olmalı.")
-    if voice not in BUILTIN_VOICE_IDS:
-        raise HTTPException(
-            status_code=400,
-            detail="Geçersiz ses seçimi. default, female veya male seçin.",
-        )
-    if len(build_segments(text)) > 40:
+    if len(chunk_text(text)) > 40:
         raise HTTPException(
             status_code=400,
             detail="Metin çok uzun (40+ segment). Lütfen daha kısa bir metin deneyin.",
@@ -1010,7 +661,6 @@ async def create_job(
     raw_path: Optional[Path] = None
     norm_path: Optional[Path] = None
     ref_duration: Optional[float] = None
-    selected_voice = voice
 
     if reference is not None and reference.filename:
         suffix = Path(reference.filename).suffix.lower()
@@ -1039,7 +689,6 @@ async def create_job(
             norm_path, ref_duration = await run_in_threadpool(normalize_reference, raw_path)
             raw_path.unlink(missing_ok=True)
             raw_path = None
-            selected_voice = "custom"
         except HTTPException:
             if raw_path:
                 raw_path.unlink(missing_ok=True)
@@ -1051,27 +700,6 @@ async def create_job(
                 if path:
                     path.unlink(missing_ok=True)
             raise HTTPException(status_code=400, detail=str(exc))
-    elif voice != "default":
-        # Use a demo voice clip. Copy it into uploads so the normal job cleanup
-        # removes the copy, never the shared original.
-        source = builtin_voice_path(voice)
-        if source is None:
-            source = await run_in_threadpool(ensure_builtin_voice, voice)
-        if source is None:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Seçilen demo ses bu cihazda hazır değil. "
-                    "Varsayılan sesi seçebilir veya kendi referansını yükleyebilirsin."
-                ),
-            )
-        norm_path = UPLOADS_DIR / f"{uuid.uuid4().hex}.wav"
-        try:
-            shutil.copyfile(source, norm_path)
-            ref_duration = await run_in_threadpool(_audio_duration, norm_path)
-        except Exception:
-            norm_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail="Demo ses hazırlanamadı.")
 
     job = _start_job(
         text,
@@ -1079,7 +707,6 @@ async def create_job(
         float(exaggeration),
         float(cfg_weight),
         float(temperature),
-        selected_voice,
         norm_path,
         ref_duration,
     )
@@ -1095,9 +722,9 @@ async def get_job(job_id: str):
             return {
                 "id": job_id,
                 "status": "done",
-                "stage": "Kısmi kayıt hazır" if meta.get("incomplete") else "Tamamlandı",
+                "stage": "Tamamlandı",
                 "progress": 1.0,
-                "chunks_done": meta.get("chunks_completed", meta.get("chunks", 1)),
+                "chunks_done": meta.get("chunks", 1),
                 "chunks_total": meta.get("chunks", 1),
                 "elapsed": meta.get("elapsed", 0),
                 "error": None,

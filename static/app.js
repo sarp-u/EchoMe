@@ -20,10 +20,7 @@ const el = {
   text: $('#text'),
   charCount: $('#charCount'),
   clearText: $('#clearText'),
-  langButtons: $$('.segmented button[data-lang]'),
-  voiceButtons: $$('.segmented button[data-voice]'),
-  voicePick: $('#voicePick'),
-  voiceHint: $('#voiceHint'),
+  langButtons: $$('.segmented button'),
   dropzone: $('#dropzone'),
   refInput: $('#refInput'),
   dropEmpty: $('#dropEmpty'),
@@ -38,7 +35,6 @@ const el = {
   cfgNum: $('#cfgNum'),
   tempRange: $('#tempRange'),
   tempNum: $('#tempNum'),
-  expressivePreset: $('#expressivePreset'),
   generateBtn: $('#generateBtn'),
   generateLabel: $('#generateLabel'),
   cancelBtn: $('#cancelBtn'),
@@ -71,9 +67,6 @@ const state = {
   status: 'loading',
   wasLoading: false,
   lang: 'tr',
-  voice: 'default',
-  voiceAvailability: { default: true, female: false, male: false },
-  voiceFallbackNotified: false,
   reference: null,
   refUrl: null,
   refAudio: null,
@@ -177,7 +170,6 @@ function savePrefs() {
       PREFS_KEY,
       JSON.stringify({
         lang: state.lang,
-        voice: state.voice,
         ex: el.exRange.value,
         cfg: el.cfgRange.value,
         temp: el.tempRange.value,
@@ -197,9 +189,6 @@ function loadPrefs() {
   }
 
   if (prefs.lang === 'tr' || prefs.lang === 'en') setLang(prefs.lang, false);
-  if (prefs.voice === 'default' || prefs.voice === 'female' || prefs.voice === 'male') {
-    setVoice(prefs.voice, false);
-  }
 
   const apply = (range, number, raw) => {
     let value = parseDecimal(raw);
@@ -224,54 +213,6 @@ function setLang(lang, persist = true) {
     button.setAttribute('aria-pressed', String(active));
   });
   if (persist) savePrefs();
-}
-
-function updateVoiceAvailability() {
-  const hasReference = !!state.reference;
-  el.voicePick.classList.toggle('is-overridden', hasReference);
-
-  el.voiceButtons.forEach((button) => {
-    const voice = button.dataset.voice;
-    const available = voice === 'default' || state.voiceAvailability[voice] !== false;
-    const active = voice === state.voice;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-    button.disabled = hasReference || !available;
-    if (hasReference) {
-      button.title = 'Özel referans yüklü; bu seçim kullanılmıyor.';
-    } else if (!available) {
-      button.title = 'Bu demo ses bu cihazda hazır değil.';
-    } else {
-      button.title = '';
-    }
-  });
-
-  el.voiceHint.textContent = hasReference
-    ? 'Özel referans yüklü; üretimde bu ses kullanılacak.'
-    : !state.voiceAvailability.female && !state.voiceAvailability.male && state.status === 'ready'
-      ? 'Demo sesler bu cihazda yok. Varsayılan sesi kullan veya kendi referansını yükle.'
-      : 'Kadın ve erkek demo sesleri cihazında bir kez oluşturulur. En iyi sonuç için kendi referansını yükle.';
-}
-
-function setVoice(voice, persist = true) {
-  state.voice = voice === 'female' || voice === 'male' ? voice : 'default';
-  updateVoiceAvailability();
-  if (persist) savePrefs();
-}
-
-function setSliderValue(range, number, value) {
-  const next = clamp(value, parseFloat(range.min), parseFloat(range.max));
-  range.value = next.toFixed(2);
-  number.value = next.toFixed(2);
-  setRangeFill(range);
-}
-
-function applyExpressivePreset() {
-  setSliderValue(el.exRange, el.exNum, 0.8);
-  setSliderValue(el.cfgRange, el.cfgNum, 0.35);
-  setSliderValue(el.tempRange, el.tempNum, 0.9);
-  savePrefs();
-  toast('İfadeli ayarlar uygulandı: exaggeration 0.80 · CFG 0.35 · temperature 0.90');
 }
 
 /* ------------------------------------------------------------------ sliders */
@@ -337,7 +278,6 @@ function clearReference() {
   el.refPlay.querySelector('.i-play').hidden = false;
   el.refPlay.querySelector('.i-stop').hidden = true;
   el.refPlay.setAttribute('aria-label', 'Referansı dinle');
-  updateVoiceAvailability();
 }
 
 function setReference(file) {
@@ -375,7 +315,6 @@ function setReference(file) {
     { once: true },
   );
   state.refAudio.load();
-  updateVoiceAvailability();
 }
 
 function setRefPlaying(playing) {
@@ -438,23 +377,6 @@ function applyStatus(data) {
     el.modelPill.dataset.state = 'loading';
     el.modelText.textContent = 'Model yükleniyor';
     el.modelError.hidden = true;
-  }
-
-  if (Array.isArray(data.voices)) {
-    const availability = { default: true, female: false, male: false };
-    data.voices.forEach((voice) => {
-      if (voice && voice.id in availability) availability[voice.id] = voice.available !== false;
-    });
-    state.voiceAvailability = availability;
-    if (state.voice !== 'default' && !availability[state.voice]) {
-      setVoice('default');
-      if (!state.voiceFallbackNotified) {
-        state.voiceFallbackNotified = true;
-        toast('Seçili demo ses bu cihazda hazır değil; varsayılan sese dönüldü.', 'info');
-      }
-    } else {
-      updateVoiceAvailability();
-    }
   }
 
   syncGenerateButton();
@@ -548,10 +470,6 @@ async function generate() {
     toast(`Metin en fazla ${MAX_TEXT} karakter olabilir.`, 'error');
     return;
   }
-  if (!state.reference && state.voice !== 'default' && state.voiceAvailability[state.voice] === false) {
-    toast('Seçilen demo ses bu cihazda hazır değil. Varsayılan sesi seç veya referans yükle.', 'error');
-    return;
-  }
 
   const form = new FormData();
   form.append('text', text);
@@ -559,7 +477,6 @@ async function generate() {
   form.append('exaggeration', parseFloat(el.exRange.value).toFixed(2));
   form.append('cfg_weight', parseFloat(el.cfgRange.value).toFixed(2));
   form.append('temperature', parseFloat(el.tempRange.value).toFixed(2));
-  form.append('voice', state.voice);
   if (state.reference) form.append('reference', state.reference, state.reference.name);
 
   resetProgress();
@@ -610,13 +527,7 @@ async function pollJob(jobId) {
       setBusy(false);
       await loadClip(job.result);
       await loadHistory();
-      if (job.result.incomplete) {
-        toast(`Üretim ${job.result.failed_segment}. segmentte durdu. Önceki ${job.result.chunks_completed} segment kısmi WAV olarak kaydedildi.`, 'error', 12000);
-      } else if (job.result.quality_fallback_segments?.length) {
-        toast(`Metnin tamamı üretildi. ${job.result.quality_fallback_segments.join(', ')}. segment(ler)de şüpheli ses veya tekrar uyarısı vardı; en uygun deneme kullanıldı, bu bölümleri dinleyerek kontrol et.`, 'info', 12000);
-      } else {
-        toast('Ses hazır. Dinleyebilir veya WAV olarak indirebilirsin.', 'success');
-      }
+      toast('Ses hazır. Dinleyebilir veya WAV olarak indirebilirsin.', 'success');
       return;
     }
 
@@ -822,12 +733,8 @@ function buildChips(clip) {
   add(`ex ${Number(clip.exaggeration ?? 0.5).toFixed(2)}`);
   add(`cfg ${Number(clip.cfg_weight ?? 0.5).toFixed(2)}`);
   if (clip.temperature != null) add(`temp ${Number(clip.temperature).toFixed(2)}`);
-  if (clip.voice === 'female') add('kadın ses');
-  else if (clip.voice === 'male') add('erkek ses');
-  else if (clip.reference_duration) add('klon ses');
+  if (clip.reference_duration) add('klon ses');
   if (clip.chunks > 1) add(`${clip.chunks} segment`);
-  if (clip.incomplete) add(`KISMİ · ${clip.chunks_completed}/${clip.chunks}`, true);
-  if (clip.quality_fallback_segments?.length) add(`${clip.quality_fallback_segments.length} bölüm kontrol et`, true);
 }
 
 async function loadClip(clip, autoplay = false) {
@@ -1075,20 +982,12 @@ function init() {
   bindSlider(el.cfgRange, el.cfgNum);
   bindSlider(el.tempRange, el.tempNum);
   loadPrefs();
-  updateVoiceAvailability();
   setRangeFill(el.seek);
   updateCharCount();
 
   // Language
   el.langButtons.forEach((button) => {
     button.addEventListener('click', () => setLang(button.dataset.lang));
-  });
-
-  el.expressivePreset.addEventListener('click', applyExpressivePreset);
-
-  // Built-in demo voice
-  el.voiceButtons.forEach((button) => {
-    button.addEventListener('click', () => setVoice(button.dataset.voice));
   });
 
   // Text

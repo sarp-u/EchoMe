@@ -25,10 +25,9 @@ Silicon'da MPS ile) çalışır; internete açsan bile çıkarım yerelde kalır
   - [Exaggeration](#4-exaggeration)
   - [CFG weight](#5-cfg-weight)
   - [Temperature](#6-temperature)
-  - [Duraklama](#7-duraklama)
-  - [Ses üret ve iptal](#8-ses-üret-ve-iptal)
-  - [Çıktı oynatıcı](#9-çıktı-oynatıcı)
-  - [Son üretimler](#10-son-üretimler)
+  - [Ses üret ve iptal](#7-ses-üret-ve-iptal)
+  - [Çıktı oynatıcı](#8-çıktı-oynatıcı)
+  - [Son üretimler](#9-son-üretimler)
 - [Parametre özeti](#parametre-özeti)
 - [Nasıl çalışır?](#nasıl-çalışır)
 - [Kurulum](#kurulum)
@@ -49,10 +48,8 @@ Silicon'da MPS ile) çalışır; internete açsan bile çıkarım yerelde kalır
   (demo sesler macOS'ta cihazın sistem seslerinden oluşturulur)
 - 🎚️ **Üç ince ayar** — exaggeration, CFG weight ve temperature; kaydırıcı +
   elle giriş, 0.01 adım
-- ⏸️ **Duraklama profili** — Doğal / Belirgin / Güçlü; noktalama duraklamalarını
-  zorlar, düz okumayı engeller
-- ✂️ **Uzun metin desteği** — noktalama sınırlarından parçalara bölünür, aralara
-  seçilen duraklama profiline göre sessizlik eklenerek birleştirilir
+- ✂️ **Uzun metin desteği** — noktalama sınırlarından parçalara bölünür; yapay
+  sessizlik eklenmeden birleştirilir
 - ⏱️ **Canlı geri bildirim** — aşama metni, geçen süre, segment sayacı ve iptal
 - ▶️ **Özel oynatıcı** — dalga formu, konum çubuğu, yeni sekmede açma
 - 💾 **WAV indirme** — 24 kHz, 16-bit PCM, tarih damgalı dosya adı
@@ -77,8 +74,8 @@ Seslendirilecek metni buraya yazarsın.
 - Metin boşsa üretim başlamaz; buton pasif kalır.
 - **Metin noktalama sınırlarından bölünür.** Chatterbox tek seferde ~1000
   konuşma token'ı üretebildiği için metin cümlelere/parçalara ayrılır; her parça
-  ayrı üretilir ve aralarına seçtiğin **Duraklama** profiline göre sessizlik
-  eklenir. Uzun cümleler ~210 karakterlik parçalara bölünür; cümle ortasından
+  ayrı üretilir ve aralarına sessizlik eklenmeden birleştirilir.
+  Uzun cümleler ~210 karakterlik parçalara bölünür; cümle ortasından
   bölünmemesi için önce virgül, sonra boşluk sınırı tercih edilir.
 
 > İpucu: Noktalama işaretleri tonlamayı belirgin biçimde etkiler. Virgül kısa,
@@ -171,71 +168,26 @@ yarar.
 
 ### 6. Temperature
 
-**Örnekleme rastgeleliği.** Aralık **0.05 – 5.00**, varsayılan **0.80**.
+**Örnekleme çeşitliliği.** Aralık **0.05 – 5.00**, varsayılan **0.80**.
+Seçilen değer ilk üretimde ve kalite kontrolü için tekrar denenen bölümlerde
+aynı kalır. Yüksek değerler beklenmedik ses riskini artırabilir; ayarı değiştirmek
+tek başına bu sesleri giderme garantisi vermez.
 
-Model, bir sonraki konuşma token'ını olasılık dağılımından örnekler. Temperature
-bu dağılımı ölçekler:
-
-- **Düşük** → dağılım keskinleşir, en olası token'lar seçilir: kararlı,
-  öngörülebilir, bazen tekdüze.
-- **Yüksek** → dağılım düzleşir, alternatifler de seçilir: çeşitli ve ifadeli,
-  ama telaffuz hatası / kelime atlama / anlamsız ses riski artar.
-
-Pratik bantlar:
-
-| Değer | Etki | Ne zaman? |
-| --- | --- | --- |
-| 0.05 – 0.50 | Çok stabil, düz | Bozuk veya tutarsız çıktılarda düşür |
-| 0.70 – 1.00 | Doğal, dengeli | **Önerilen** (Türkçe için 0.80) |
-| 1.20 – 2.00 | Daha heyecanlı, çeşitli | Yaratıcı denemeler; hata riski artar |
-| 2.00 – 5.00 | Deneysel | Çoğu metinde anlamsız ses üretebilir |
-
-Diğer iki parametreyle karıştırmamak için:
-
-| Parametre | Neye tekabül eder |
-| --- | --- |
-| `exaggeration` | Duygu yoğunluğu / ifade şiddeti |
-| `cfg_weight` | Metne ve referansa bağlılık, tempo |
-| `temperature` | Örnekleme rastgeleliği, sürpriz payı |
-
-### 7. Duraklama
-
-Chatterbox'un SSML veya özel duraklama token'ı yoktur; noktalama duraklamalarını
-model kendi inisiyatifiyle üretir. Bu yüzden düz okuma sorununu çözmek için
-EchoMe metni **noktalama sınırlarından parçalara ayırır**, her parçayı ayrı
-sentezler ve aralara ölçülü sessizlik ekler.
-
-Üç profil vardır:
-
-| Profil | Cümle sonu | Noktalı virgül / iki nokta | Virgül | Paragraf |
-| --- | --- | --- | --- | --- |
-| **Doğal** | ~0.18 sn | model | model | ~0.45 sn |
-| **Belirgin** (varsayılan) | ~0.28 sn | ~0.16 sn | model | ~0.60 sn |
-| **Güçlü** | ~0.40 sn | ~0.24 sn | ~0.14 sn | ~0.80 sn |
-
-- **Doğal**: yalnızca cümle sonlarında ve paragraflarda kısa duraklama. En akıcı
-  ve en hızlı seçenek.
-- **Belirgin**: cümle sonlarına ek olarak `;` ve `:` duraklamalarını da zorlar.
-  Günlük kullanım için dengeli.
-- **Güçlü**: virgüllerde bile duraklama ekler. Sunum, hikâye, reklam gibi
-  abartılı okumalarda işe yarar; çok sık virgül varsa konuşma kesik kesik
-  duyulabilir.
-
-Chatterbox'un kendi metin normalizasyonu `...`, `;` ve `:` işaretlerini
-virgüle çevirdiği için EchoMe bunları ayrıca işler: üç nokta cümle sonu sayılır,
-`;`/`:` ise güçlü duraklama noktası olur. Ondalık sayılar (`1,5`, `12:30`,
-`3.14`) bozulmaz.
+Duraklama profili kaldırıldı: bölümler arasına yapay sessizlik eklenmez.
+`[0.3s durak]` ve `[pause]` gibi modelin anlamadığı yönergeler seslendirilmeden
+temizlenir; yazılan süre uygulanmaz. Noktalama modelin kendi konuşma akışını
+etkileyebilir.
 
 Tek tıkla denemek için **Önerilen ifadeli ayarları uygula** bağlantısı
-exaggeration 0.80, CFG 0.35, temperature 0.90 ve **Belirgin** profilini seçer.
+exaggeration 0.80, CFG 0.35 ve temperature 0.90 seçer.
 
 > Düz okuma hâlâ devam ederse: **CFG weight'i 0.30–0.40** aralığına indir,
-> **exaggeration'ı 0.70–0.90** yap, temperature'ı 0.85–1.00 dene ve referans
+> **exaggeration'ı 0.70–0.90** yap ve referans
 > olarak duraklamaları belli, ifadeli bir kayıt kullan. Chatterbox'un kendi
 > önerisi de budur: düşük CFG + yüksek exaggeration daha canlı ve tempolu
 > konuşma üretir.
 
-### 8. Ses üret ve iptal
+### 7. Ses üret ve iptal
 
 **Ses üret** butonu işi kuyruğa alır. Üretim sırasında:
 
@@ -249,7 +201,7 @@ exaggeration 0.80, CFG 0.35, temperature 0.90 ve **Belirgin** profilini seçer.
 Model ilk açılışta bir kez yüklenir (~20–60 sn). Sonraki üretimler doğrudan
 başlar. Mac'te tipik hız: 5 saniyelik ses için ~25–50 saniye.
 
-### 9. Çıktı oynatıcı
+### 8. Çıktı oynatıcı
 
 Üretim bitince ses otomatik olarak yüklenir.
 
@@ -260,7 +212,7 @@ başlar. Mac'te tipik hız: 5 saniyelik ses için ~25–50 saniye.
 - **WAV indir** — 24 kHz 16-bit PCM, `echome_YYYYMMDD_HHMMSS.wav`
 - **Yeni sekmede aç** — sesi tarayıcının kendi oynatıcısında açar
 
-### 10. Son üretimler
+### 9. Son üretimler
 
 Son üretimler en yeniden eskiye listelenir.
 
@@ -281,10 +233,9 @@ Son üretimler en yeniden eskiye listelenir.
 | Hazır ses | `voice` | `default` | `default`, `female`, `male` | — | Referans yüklenmediğinde ses seçimi |
 | Exaggeration | `exaggeration` | `0.50` | 0.25 – 2.00 | 0.01 | Duygu yoğunluğu |
 | CFG weight | `cfg_weight` | `0.50` | 0.20 – 1.00 | 0.01 | Metne/referansa bağlılık |
-| Temperature | `temperature` | `0.80` | 0.05 – 5.00 | 0.01 | Örnekleme rastgeleliği |
-| Duraklama | `pause_style` | `marked` | `natural`, `marked`, `strong` | — | Noktalama duraklamaları |
+| Temperature | `temperature` | `0.80` | 0.05 – 5.00 | 0.01 | Örnekleme çeşitliliği |
 
-Tüm değerler tarayıcıda `localStorage`'a kaydedilir; sayfayı yenileyince son
+İnce ayar değerleri tarayıcıda `localStorage`'a kaydedilir; sayfayı yenileyince son
 ayarların korunur. Virgüllü ondalık giriş (`0,80`) de kabul edilir.
 
 ---
@@ -294,7 +245,7 @@ ayarların korunur. Virgüllü ondalık giriş (`0,80`) de kabul edilir.
 ```
 Tarayıcı (static/)
    │  multipart form: text, language_id, exaggeration,
-   │  cfg_weight, temperature, pause_style, voice, reference dosyası
+   │  cfg_weight, temperature, voice, reference dosyası
    ▼
 FastAPI (server.py)
    │  doğrulama → referansı 24 kHz mono WAV'a normalize et
@@ -303,7 +254,7 @@ FastAPI (server.py)
 Chatterbox Multilingual (PyTorch, MPS/CPU)
    │  metni ~210 karakterlik parçalara böl
    │  her parça için model.generate(...)
-   │  parçaları 0.16 sn sessizlikle birleştir
+   │  parçaları yapay sessizlik eklemeden birleştir
    ▼
 outputs/<id>.wav + <id>.json
    │
@@ -319,12 +270,9 @@ Tarayıcı: GET /api/jobs/{id} ile durum/süre, ardından sesi oynat/indir
   nesnesini değiştirir. Her işte referans varsa yeniden hazırlanır, yoksa
   modelin `conds.pt` içindeki varsayılanına dönülür; böylece önceki işin sesi
   sızmaz.
-- **Parçalama ve duraklama:** Modelin ~1000 token sınırı nedeniyle metin
-  cümlelere bölünür. `pause_style` seçimine göre cümle sonu, `;`/`:` ve (güçlü
-  modda) virgül sonrasına sessizlik eklenir. Üç nokta cümle sonu sayılır;
-  Chatterbox'un `punc_norm` fonksiyonu onu virgüle çevirse bile duraklama
-  korunur. Çok uzun metinlerde segment sayısı 40 ile sınırlanır; komşu kısa
-  segmentler birleştirilir.
+- **Parçalama:** Modelin ~1000 token sınırı nedeniyle metin cümlelere bölünür.
+  Ses bölümleri ek sessizlik olmadan birleştirilir. Çok uzun metinlerde segment
+  sayısı 40 ile sınırlanır; komşu kısa segmentler birleştirilir.
 - **Normalizasyon:** Referans ses 24 kHz mono'ya indirgenir; 20 saniyeden uzunu
   kırpılır. Bu, modelin beklediği biçimdir ve farklı dosya türlerini eşitler.
 - **Çıktı:** 16-bit PCM WAV. Dosya adı indirme anında yerel saatle üretilir.
@@ -398,7 +346,6 @@ docker run --rm -p 8760:8760 -e ECHOME_PASSWORD='güçlü-şifre' echome
 | `GET` | `/api/download/{id}` | WAV (attachment) |
 | `DELETE` | `/api/outputs/{id}` | Kaydı sil |
 
-`pause_style` alanı `natural`, `marked` (varsayılan) veya `strong` olabilir.
 `voice` alanı `default` (varsayılan), `female` veya `male` olabilir. Dosya
 gönderildiğinde `reference`, `voice` seçimini geçersiz kılar.
 
@@ -410,7 +357,6 @@ curl -F "text=Merhaba dünya, bu bir deneme." \
      -F "exaggeration=0.5" \
      -F "cfg_weight=0.5" \
      -F "temperature=0.8" \
-     -F "pause_style=marked" \
      -F "voice=female" \
      http://127.0.0.1:8760/api/jobs
 ```
@@ -426,6 +372,17 @@ Durum yoklama:
 ```bash
 curl http://127.0.0.1:8760/api/jobs/ca853195865d4847990d1a3116bf1c63
 ```
+
+Model bir bölümde token tekrarı bildirirse veya uzun, şüpheli bir düşük/yüksek
+frekanslı ses kuyruğu ölçülürse o bölümü farklı örnekleme ayarlarıyla yeniden
+dener (en fazla üç aday). Bunlardan sorunsuz görünen bir aday varsa onunla
+devam eder. Yoksa ses süresi, sessizlik, frekans dağılımı ve kırpılma gibi
+basit teknik göstergelerle en uygun adayı seçip **metnin kalanını da üretir**. Bu durumda
+sonuçtaki `quality_fallback_segments` ve arayüzdeki uyarı hangi bölümlerin
+dinlenerek kontrol edilmesi gerektiğini gösterir. Bunlar algısal kaliteyi
+ölçmez; modelin uyarı vermediği hışırtı veya başka sesleri tespit ettiğini
+veya seçilen adayın bütün kelimeleri söylediğini garanti etmez.
+Eski kısmi kayıtlar (`incomplete: true`) geçmişte olduğu gibi kalır.
 
 ```json
 {
@@ -506,11 +463,18 @@ yetmez.
 | Model yüklenmiyor | İlk indirme için internet gerekir; `~/.cache/huggingface` izinlerini kontrol et |
 | `MPS` hatası | `CHATTERBOX_DEVICE=cpu ./run.sh` ile dene |
 | Referans reddedildi | 0.6 sn–30 MB aralığında, desteklenen bir biçim kullan |
-| Ses bozuk / tekrarlı | Temperature'ı 0.5'e düşür, CFG'yi 0.5 civarında tut |
+| Araya “ııı”, siren veya cızırtı giriyor | Metindeki `[durak]` benzeri yönergeleri kaldır; temiz bir referansla ve CFG 0.45–0.55 ile dene. Uzun metni kısa denemelerle kontrol et |
+| Ses bozuk / tekrarlı | Referansı ve sorunlu cümleyi ayrı ayrı dene; CFG'yi 0.5 civarında tut |
 | Konuşma çok düz | Exaggeration'ı 0.8–1.2 aralığına çıkar |
 | Üretim çok yavaş | CPU'ya düşmüş olabilir; `status` yanıtındaki `device` alanına bak |
 | Port dolu | `PORT=9000 ./run.sh` veya `lsof -ti :8760 \| xargs kill` |
 | Şifre soruluyor | `ECHOME_PASSWORD` boş değil; kullanıcı adı `ECHOME_USER` |
+
+Model tekrar eden ses token'ı veya şüpheli ses kuyruğu tespit ettiğinde EchoMe
+ilgili bölümü farklı örnekleme filtreleriyle yeniden dener; seçilen temperature
+değerini değiştirmez. Tüm denemeler şüpheliyse en uygun adayı seçip bu bölümü kontrol
+edilmesi için işaretler. **Bu kontrol her sireni veya cızırtıyı algılayamaz.**
+Metin-audio doğruluğu kritikse çıktıyı dinleyerek kontrol etmek gerekir.
 
 ---
 

@@ -237,73 +237,22 @@ def _public_job(job: dict) -> dict:
 # Text chunking
 # ---------------------------------------------------------------------------
 
-# Pause profiles: seconds of silence inserted after each punctuation unit.
-# `split_clauses` also splits at ;/: (and `split_commas` at ,), which forces
-# short pauses instead of relying on the model to invent them.
-PAUSE_STYLES: dict[str, dict[str, Any]] = {
-    "natural": {
-        "label": "Doğal",
-        "sentence": 0.18,
-        "clause": 0.10,
-        "comma": 0.06,
-        "paragraph": 0.45,
-        "split_clauses": False,
-        "split_commas": False,
-    },
-    "marked": {
-        "label": "Belirgin",
-        "sentence": 0.28,
-        "clause": 0.16,
-        "comma": 0.10,
-        "paragraph": 0.60,
-        "split_clauses": True,
-        "split_commas": False,
-    },
-    "strong": {
-        "label": "Güçlü",
-        "sentence": 0.40,
-        "clause": 0.24,
-        "comma": 0.14,
-        "paragraph": 0.80,
-        "split_clauses": True,
-        "split_commas": True,
-    },
-}
-
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?…])\s+")
-_CLAUSE_SPLIT = re.compile(r"(?<=[;:])\s+")
-_ALL_SPLIT = re.compile(r"(?<=[,;:])\s+")
-MIN_CLAUSE_CHARS = 18
-
-
-def _merge_short_clauses(units: list[str], min_chars: int = MIN_CLAUSE_CHARS) -> list[str]:
-    """Keep tiny fragments ("Merhaba,") with the next clause.
-
-    A separate synthesis call for an 8-character greeting sounds drawn out and
-    costs a full model pass. Sentence-ending fragments are kept apart because
-    their pause is intentional; only short comma/semicolon clauses are merged.
-    """
-    merged: list[str] = []
-    for unit in units:
-        previous = merged[-1] if merged else ""
-        if (
-            previous
-            and len(previous) < min_chars
-            and not previous.rstrip().endswith((".", "!", "?", "…"))
-        ):
-            merged[-1] = f"{previous} {unit}"
-        else:
-            merged.append(unit)
-    return merged
-
-
+# Chatterbox does not understand stage directions. In particular,
+# "[0.3s durak]" was being passed to the model as words to pronounce.
+_PAUSE_INSTRUCTION = re.compile(
+    r"[ \t]*\[\s*(?:"
+    r"(?:\d+(?:[.,]\d+)?\s*(?:s|sn|sec)\s*)?(?:durak(?:lama)?|pause)"
+    r"|(?:durak(?:lama)?|pause)\s*(?:\d+(?:[.,]\d+)?\s*(?:s|sn|sec))?"
+    r")\s*\][ \t]*([.!?])?",
+    re.IGNORECASE,
+)
 def _normalise_speech_text(text: str) -> str:
-    """Make punctuation predictable before segmentation.
+    """Clean unsupported stage directions without creating artificial pauses."""
+    def replace_pause(match: re.Match[str]) -> str:
+        return f"{match.group(1) or ''} "
 
-    Chatterbox's own `punc_norm` turns ``...``, ``;`` and ``:`` into commas, so
-    those marks would otherwise never produce a full pause. We treat an
-    ellipsis as a sentence break and keep the original marks for the model.
-    """
+    text = _PAUSE_INSTRUCTION.sub(replace_pause, text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("...", "…")
     text = re.sub(r"[ \t]+", " ", text)
@@ -334,35 +283,20 @@ def _split_long_unit(unit: str, max_chars: int) -> list[str]:
     return pieces
 
 
-def _pause_after(unit: str, preset: dict[str, Any], paragraph_end: bool) -> float:
-    if paragraph_end:
-        return float(preset["paragraph"])
-    stripped = unit.rstrip()
-    if stripped.endswith(("!", "?", ".", "…")):
-        return float(preset["sentence"])
-    if stripped.endswith((";", ":")):
-        return float(preset["clause"])
-    if stripped.endswith(","):
-        return float(preset["comma"])
-    return float(preset["clause"])
-
-
 def _cap_segments(
-    segments: list[dict[str, Any]], max_segments: int = 40, max_chars: int = 210
-) -> list[dict[str, Any]]:
+    segments: list[str], max_segments: int = 40, max_chars: int = 210
+) -> list[str]:
     """Merge adjacent segments when a very long text would create too many calls.
 
     Short, typical inputs are untouched. For 6000-character articles this keeps
     generation time bounded; the model still sees the punctuation inside the
-    merged chunk and usually adds its own short pause there.
+    merged chunk keeps its punctuation for the model.
     """
     while len(segments) > max_segments:
         best_index: Optional[int] = None
         best_length: Optional[int] = None
         for index in range(len(segments) - 1):
-            if segments[index]["paragraph_end"]:
-                continue
-            combined = len(segments[index]["text"]) + 1 + len(segments[index + 1]["text"])
+            combined = len(segments[index]) + 1 + len(segments[index + 1])
             if combined > max_chars:
                 continue
             if best_length is None or combined < best_length:
@@ -370,80 +304,35 @@ def _cap_segments(
                 best_index = index
         if best_index is None:
             break
-        left = segments[best_index]
-        right = segments[best_index + 1]
-        left["text"] = f"{left['text']} {right['text']}"
-        left["pause"] = right["pause"]
-        left["paragraph_end"] = right["paragraph_end"]
+        segments[best_index] = f"{segments[best_index]} {segments[best_index + 1]}"
         del segments[best_index + 1]
     return segments
 
 
-def build_segments(
-    text: str, max_chars: int = 210, pause_style: str = "marked"
-) -> list[tuple[str, float]]:
-    """Split text into synthesis calls and decide the silence after each one.
-
-    Returns ``[(text, pause_after_seconds), ...]``. Pauses are inserted by the
-    worker when concatenating audio, which is the only reliable way to make
-    Chatterbox honour punctuation: the model has no SSML/pause token support.
-    """
-    preset = PAUSE_STYLES.get(pause_style, PAUSE_STYLES["marked"])
+def build_segments(text: str, max_chars: int = 210) -> list[str]:
+    """Split long text for the model; do not add silence between segments."""
     text = _normalise_speech_text(text)
     if not text:
         return []
 
-    segments: list[dict[str, Any]] = []
+    segments: list[str] = []
     paragraphs = re.split(r"\n\s*\n+", text)
 
-    for p_index, paragraph in enumerate(paragraphs):
+    for paragraph in paragraphs:
         lines = [line.strip() for line in paragraph.split("\n") if line.strip()]
-        for l_index, line in enumerate(lines):
+        for line in lines:
             line = re.sub(r"\s+", " ", line).strip()
             if not line:
                 continue
 
-            units: list[str] = []
             for sentence in _SENTENCE_SPLIT.split(line):
                 sentence = sentence.strip()
                 if not sentence:
                     continue
-                if preset["split_clauses"]:
-                    pattern = _ALL_SPLIT if preset["split_commas"] else _CLAUSE_SPLIT
-                    parts = [part.strip() for part in pattern.split(sentence) if part.strip()]
-                    units.extend(parts or [sentence])
-                else:
-                    units.append(sentence)
-
-            if preset["split_clauses"]:
-                units = _merge_short_clauses(units)
-
-            last_line = l_index == len(lines) - 1
-            last_paragraph = p_index == len(paragraphs) - 1
-
-            for u_index, unit in enumerate(units):
-                last_unit = u_index == len(units) - 1
-                paragraph_end = last_unit and last_line and not last_paragraph
-                pause = _pause_after(unit, preset, paragraph_end)
-                if last_unit and last_line and last_paragraph:
-                    pause = 0.0
-
-                pieces = _split_long_unit(unit, max_chars)
-                for piece_index, piece in enumerate(pieces):
-                    is_last_piece = piece_index == len(pieces) - 1
-                    segments.append(
-                        {
-                            "text": piece,
-                            # Intermediate pieces of one long sentence flow on.
-                            "pause": pause if is_last_piece else 0.06,
-                            "paragraph_end": paragraph_end and is_last_piece,
-                        }
-                    )
+                segments.extend(_split_long_unit(sentence, max_chars))
 
     segments = _cap_segments(segments, max_segments=40, max_chars=max_chars)
-    if segments:
-        segments[-1]["pause"] = 0.0
-    return [(item["text"], round(float(item["pause"]), 3)) for item in segments]
+    return segments
 
 
 # ---------------------------------------------------------------------------
@@ -624,6 +513,136 @@ def _cleanup_stale_uploads() -> None:
 # Generation worker
 # ---------------------------------------------------------------------------
 
+_ALIGNMENT_LOG = logging.getLogger(
+    "chatterbox.models.t3.inference.alignment_stream_analyzer"
+)
+
+
+class _GenerationWarningCapture(logging.Handler):
+    """Collect the model's ending warnings for one attempt."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.token_repetition = False
+        self.long_tail = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if "Detected 2x repetition of token" in message:
+            self.token_repetition = True
+        if "long_tail=tensor(True)" in message:
+            self.long_tail = True
+
+
+def _tail_artifact_seconds(samples: Any, sr: int) -> tuple[float, float]:
+    """Estimate noisy and unusually quiet stretches near the end of a take.
+
+    This is deliberately conservative: ordinary final fricatives and short
+    decays must not trigger a retry. It does not locate a safe speech cut.
+    """
+    import numpy as np
+    from scipy.signal import stft
+
+    if len(samples) < 2 * sr:
+        return 0.0, 0.0
+    window = samples[-int(2.2 * sr):]
+    freqs, _, spectrum = stft(window, fs=sr, nperseg=1024, noverlap=512)
+    power = np.abs(spectrum) ** 2
+    total = power.sum(axis=0)
+    level = np.sqrt(total)
+    low = power[freqs < 120].sum(axis=0) / (total + 1e-12)
+    high = power[freqs >= 5500].sum(axis=0) / (total + 1e-12)
+    noisy = (level > 0.0003) & (level < 0.012) & ((low > 0.55) | (high > 0.45))
+    quiet = level < 0.003
+    longest_quiet = 0
+    run = 0
+    for frame in quiet:
+        run = run + 1 if frame else 0
+        longest_quiet = max(longest_quiet, run)
+    frame_seconds = 512 / sr
+    return float(noisy.sum() * frame_seconds), longest_quiet * frame_seconds
+
+
+def _candidate_quality(wav: Any, segment: str, sr: int) -> tuple[float, bool]:
+    """Rank candidates by basic audio health, not perceived speech quality."""
+    import numpy as np
+
+    samples = wav.detach().cpu().float().numpy().reshape(-1)
+    if not samples.size or not np.isfinite(samples).all():
+        return float("-inf"), True
+    duration = samples.size / sr
+    expected = max(0.6, len(segment.split()) / 2.6)
+    coverage = min(duration / expected, 1.15)
+    overlong = max(0.0, duration / expected - 1.5)
+    rms = float(np.sqrt(np.mean(samples * samples)))
+    peak = float(np.max(np.abs(samples)))
+    noisy, quiet = _tail_artifact_seconds(samples, sr)
+    suspect_tail = noisy >= 0.8 or quiet >= 1.3
+    suspect = suspect_tail or rms < 0.001 or peak >= 0.98
+    score = (
+        coverage - overlong - noisy - max(0.0, quiet - 0.7)
+        - (0.8 if rms < 0.001 else 0) - (0.8 if peak >= 0.98 else 0)
+    )
+    return score, suspect
+
+
+def _generate_checked_segment(
+    model: Any,
+    segment: str,
+    language_id: str,
+    exaggeration: float,
+    cfg_weight: float,
+    temperature: float,
+    cancel: threading.Event,
+    sr: int = REFERENCE_SAMPLE_RATE,
+) -> tuple[Any, int, bool]:
+    """Try alternate sampling on token loops, then keep the best available take.
+
+    A take without a token loop or a suspicious audio tail wins immediately.
+    Otherwise pick the least suspect *usable* take and flag it if still risky.
+    This heuristic cannot guarantee that the fallback sounds natural.
+    """
+    candidates: list[tuple[float, Any, bool]] = []
+    for attempt in range(3):
+        if cancel.is_set():
+            raise JobCancelled()
+        warnings = _GenerationWarningCapture()
+        _ALIGNMENT_LOG.addHandler(warnings)
+        try:
+            wav = model.generate(
+                segment,
+                language_id=language_id,
+                audio_prompt_path=None,
+                exaggeration=exaggeration if attempt == 0 else min(exaggeration, 0.75),
+                cfg_weight=cfg_weight if attempt == 0 else max(cfg_weight, 0.45),
+                temperature=temperature,
+                min_p=(0.05, 0.10, 0.05)[attempt],
+                top_p=(1.0, 0.90, 0.95)[attempt],
+            )
+        finally:
+            _ALIGNMENT_LOG.removeHandler(warnings)
+
+        score, suspect = _candidate_quality(wav, segment, sr)
+        if not warnings.token_repetition and not suspect:
+            return wav, attempt, False
+        if score != float("-inf"):
+            rank = score - (1.0 if warnings.token_repetition else 0.0)
+            rank -= 0.1 if warnings.long_tail else 0.0
+            candidates.append((rank, wav.detach().cpu(), warnings.token_repetition or suspect))
+        log.warning(
+            "Segment %r needs another take (attempt %d/3, token_loop=%s, "
+            "long_tail=%s, suspect_audio=%s, score=%.2f).",
+            segment[:48], attempt + 1, warnings.token_repetition,
+            warnings.long_tail, suspect, score,
+        )
+
+    if not candidates:
+        raise RuntimeError("Model bu bölüm için kullanılabilir bir ses üretemedi.")
+    score, best, risky = max(candidates, key=lambda item: item[0])
+    log.warning("Segment %r: using best available take (score %.2f).", segment[:48], score)
+    return best, 2, risky
+
+
 def _run_job(
     job: dict,
     text: str,
@@ -631,7 +650,6 @@ def _run_job(
     exaggeration: float,
     cfg_weight: float,
     temperature: float,
-    pause_style: str,
     voice: str,
     reference: Optional[Path],
     reference_duration: Optional[float],
@@ -655,7 +673,7 @@ def _run_job(
             model = MODEL.model
             sr = MODEL.sr
 
-            segments = build_segments(text, pause_style=pause_style)
+            segments = build_segments(text)
             if not segments:
                 raise ValueError("Metin boş.")
             job["chunks_total"] = len(segments)
@@ -675,23 +693,24 @@ def _run_job(
             import torch
             import torchaudio as ta
 
-            parts: list[tuple[Any, float]] = []
-            for index, (segment, pause_after) in enumerate(segments):
+            parts: list[Any] = []
+            quality_retries = 0
+            quality_fallback_segments: list[int] = []
+            for index, segment in enumerate(segments):
                 if job["cancel"].is_set():
                     raise JobCancelled()
                 job["status"] = "generating"
                 job["stage"] = f"Segment {index + 1}/{len(segments)} üretiliyor"
                 job["progress"] = index / len(segments)
 
-                wav = model.generate(
-                    segment,
-                    language_id=language_id,
-                    audio_prompt_path=None,
-                    exaggeration=exaggeration,
-                    cfg_weight=cfg_weight,
-                    temperature=temperature,
+                wav, retries, used_warning = _generate_checked_segment(
+                    model, segment, language_id, exaggeration, cfg_weight, temperature,
+                    job["cancel"], sr,
                 )
-                parts.append((wav.detach().cpu(), pause_after))
+                quality_retries += retries
+                if used_warning:
+                    quality_fallback_segments.append(index + 1)
+                parts.append(wav.detach().cpu())
                 job["chunks_done"] = index + 1
                 job["progress"] = (index + 1) / len(segments)
 
@@ -701,20 +720,7 @@ def _run_job(
             job["stage"] = "Ses birleştiriliyor"
             job["progress"] = 0.985
 
-            if len(parts) == 1:
-                audio = parts[0][0]
-            else:
-                pieces: list[Any] = []
-                for i, (part, pause_after) in enumerate(parts):
-                    pieces.append(part)
-                    if i != len(parts) - 1 and pause_after > 0:
-                        pieces.append(
-                            torch.zeros(
-                                (1, int(sr * pause_after)),
-                                dtype=part.dtype,
-                            )
-                        )
-                audio = torch.cat(pieces, dim=-1)
+            audio = torch.cat(parts, dim=-1)
 
             out_path = OUTPUTS_DIR / f"{job_id}.wav"
             try:
@@ -745,10 +751,13 @@ def _run_job(
                 "exaggeration": round(exaggeration, 2),
                 "cfg_weight": round(cfg_weight, 2),
                 "temperature": round(temperature, 2),
-                "pause_style": pause_style,
                 "voice": voice,
                 "voice_label": VOICE_LABELS.get(voice, voice),
                 "chunks": len(segments),
+                "chunks_completed": len(parts),
+                "incomplete": False,
+                "quality_fallback_segments": quality_fallback_segments,
+                "quality_retries": quality_retries,
                 "reference_duration": round(reference_duration, 2) if reference_duration else None,
                 "created_at": created_at.isoformat(),
                 "elapsed": round(time.time() - job["created_at"], 1),
@@ -801,7 +810,6 @@ def _start_job(
     exaggeration: float,
     cfg_weight: float,
     temperature: float,
-    pause_style: str,
     voice: str,
     reference: Optional[Path],
     reference_duration: Optional[float],
@@ -833,7 +841,6 @@ def _start_job(
             exaggeration,
             cfg_weight,
             temperature,
-            pause_style,
             voice,
             reference,
             reference_duration,
@@ -966,7 +973,6 @@ async def create_job(
     exaggeration: float = Form(0.5),
     cfg_weight: float = Form(0.5),
     temperature: float = Form(0.8),
-    pause_style: str = Form("marked"),
     voice: str = Form("default"),
     reference: Optional[UploadFile] = File(None),
 ):
@@ -986,17 +992,12 @@ async def create_job(
         raise HTTPException(status_code=400, detail="CFG weight 0.20 ile 1.00 arasında olmalı.")
     if not 0.05 <= temperature <= 5.0:
         raise HTTPException(status_code=400, detail="Temperature 0.05 ile 5.00 arasında olmalı.")
-    if pause_style not in PAUSE_STYLES:
-        raise HTTPException(
-            status_code=400,
-            detail="Geçersiz duraklama stili. natural, marked veya strong seçin.",
-        )
     if voice not in BUILTIN_VOICE_IDS:
         raise HTTPException(
             status_code=400,
             detail="Geçersiz ses seçimi. default, female veya male seçin.",
         )
-    if len(build_segments(text, pause_style=pause_style)) > 40:
+    if len(build_segments(text)) > 40:
         raise HTTPException(
             status_code=400,
             detail="Metin çok uzun (40+ segment). Lütfen daha kısa bir metin deneyin.",
@@ -1078,7 +1079,6 @@ async def create_job(
         float(exaggeration),
         float(cfg_weight),
         float(temperature),
-        pause_style,
         selected_voice,
         norm_path,
         ref_duration,
@@ -1095,9 +1095,9 @@ async def get_job(job_id: str):
             return {
                 "id": job_id,
                 "status": "done",
-                "stage": "Tamamlandı",
+                "stage": "Kısmi kayıt hazır" if meta.get("incomplete") else "Tamamlandı",
                 "progress": 1.0,
-                "chunks_done": meta.get("chunks", 1),
+                "chunks_done": meta.get("chunks_completed", meta.get("chunks", 1)),
                 "chunks_total": meta.get("chunks", 1),
                 "elapsed": meta.get("elapsed", 0),
                 "error": None,

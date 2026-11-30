@@ -153,28 +153,16 @@
             <input type="range" id="cfgRange" min="0.2" max="1" step="0.01" value="0.50" aria-label="CFG weight" />
             <p class="hint">Ses benzerliği / rehberlik · 0.20 – 1.00</p>
           </div>
-
           <div class="slider-field">
             <div class="label-row">
               <label for="tempRange">Temperature</label>
               <input class="value-input" id="tempNum" type="number" min="0.05" max="5" step="0.01" value="0.80" inputmode="decimal" aria-label="Temperature değeri" />
             </div>
             <input type="range" id="tempRange" min="0.05" max="5" step="0.01" value="0.80" aria-label="Temperature" />
-            <p class="hint">Rastgelelik / çeşitlilik · 0.05 – 5.00</p>
+            <p class="hint">Örnekleme çeşitliliği · 0.05 – 5.00</p>
           </div>
         </div>
-
-        <div class="pause-field">
-          <div class="label-row">
-            <span class="label" id="pauseLabel">Duraklama</span>
-            <span class="hint inline">noktalama</span>
-          </div>
-          <div class="segmented compact" role="group" aria-labelledby="pauseLabel">
-            <button type="button" data-pause="natural" aria-pressed="false">Doğal</button>
-            <button type="button" data-pause="marked" class="active" aria-pressed="true">Belirgin</button>
-            <button type="button" data-pause="strong" aria-pressed="false">Güçlü</button>
-          </div>
-          <p class="hint">Noktalama duraklamalarını güçlendirir. Düz okumada <strong>exaggeration 0.7–0.9</strong> ve <strong>CFG 0.3–0.4</strong> deneyin.</p>
+        <div class="preset-field">
           <button type="button" class="link-btn" id="expressivePreset">Önerilen ifadeli ayarları uygula</button>
         </div>
 

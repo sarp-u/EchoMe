@@ -45,11 +45,11 @@ class VoiceSelectionTest(unittest.TestCase):
         response = self.client.post("/api/jobs", data={"text": "Merhaba.", "voice": "female"})
         self.assertEqual(response.status_code, 200)
         voice = self.job.call_args.args
-        self.assertEqual(voice[6], "female")
-        self.assertTrue(voice[7].is_relative_to(server.UPLOADS_DIR))
-        self.assertEqual(voice[8], 1.0)
+        self.assertEqual(voice[5], "female")
+        self.assertTrue(voice[6].is_relative_to(server.UPLOADS_DIR))
+        self.assertEqual(voice[7], 1.0)
         self.assertTrue((server.VOICES_DIR / "female.wav").exists())
-        self.assertEqual(voice[7].read_bytes(), (server.VOICES_DIR / "female.wav").read_bytes())
+        self.assertEqual(voice[6].read_bytes(), (server.VOICES_DIR / "female.wav").read_bytes())
 
     def test_custom_upload_overrides_demo_voice(self) -> None:
         def normalise(path: Path) -> tuple[Path, float]:
@@ -64,8 +64,8 @@ class VoiceSelectionTest(unittest.TestCase):
                 files={"reference": ("mine.wav", silent_wav(), "audio/wav")},
             )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.job.call_args.args[6], "custom")
-        self.assertTrue(self.job.call_args.args[7].exists())
+        self.assertEqual(self.job.call_args.args[5], "custom")
+        self.assertTrue(self.job.call_args.args[6].exists())
 
     def test_missing_demo_voice_rejected(self) -> None:
         with patch.object(server, "ensure_builtin_voice", return_value=None):
@@ -76,7 +76,26 @@ class VoiceSelectionTest(unittest.TestCase):
     def test_default_voice_keeps_original_behaviour(self) -> None:
         response = self.client.post("/api/jobs", data={"text": "Merhaba."})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.job.call_args.args[6:], ("default", None, None))
+        self.assertEqual(self.job.call_args.args[5:], ("default", None, None))
+
+    def test_temperature_is_forwarded_and_validated(self) -> None:
+        response = self.client.post(
+            "/api/jobs", data={"text": "Merhaba.", "temperature": "0.65"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(self.job.call_args.args), 8)
+        self.assertEqual(self.job.call_args.args[4], 0.65)
+        response = self.client.post(
+            "/api/jobs", data={"text": "Merhaba.", "temperature": "5.1"}
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_old_pause_style_does_not_add_silence(self) -> None:
+        response = self.client.post(
+            "/api/jobs", data={"text": "Merhaba.", "pause_style": "strong"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.job.call_args.args[4], 0.8)
 
 
 if __name__ == "__main__":

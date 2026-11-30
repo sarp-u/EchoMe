@@ -21,7 +21,6 @@ const el = {
   charCount: $('#charCount'),
   clearText: $('#clearText'),
   langButtons: $$('.segmented button[data-lang]'),
-  pauseButtons: $$('.segmented button[data-pause]'),
   voiceButtons: $$('.segmented button[data-voice]'),
   voicePick: $('#voicePick'),
   voiceHint: $('#voiceHint'),
@@ -72,7 +71,6 @@ const state = {
   status: 'loading',
   wasLoading: false,
   lang: 'tr',
-  pause: 'marked',
   voice: 'default',
   voiceAvailability: { default: true, female: false, male: false },
   voiceFallbackNotified: false,
@@ -179,7 +177,6 @@ function savePrefs() {
       PREFS_KEY,
       JSON.stringify({
         lang: state.lang,
-        pause: state.pause,
         voice: state.voice,
         ex: el.exRange.value,
         cfg: el.cfgRange.value,
@@ -200,9 +197,6 @@ function loadPrefs() {
   }
 
   if (prefs.lang === 'tr' || prefs.lang === 'en') setLang(prefs.lang, false);
-  if (prefs.pause === 'natural' || prefs.pause === 'marked' || prefs.pause === 'strong') {
-    setPause(prefs.pause, false);
-  }
   if (prefs.voice === 'default' || prefs.voice === 'female' || prefs.voice === 'male') {
     setVoice(prefs.voice, false);
   }
@@ -226,16 +220,6 @@ function setLang(lang, persist = true) {
   state.lang = lang;
   el.langButtons.forEach((button) => {
     const active = button.dataset.lang === lang;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
-  if (persist) savePrefs();
-}
-
-function setPause(pause, persist = true) {
-  state.pause = pause;
-  el.pauseButtons.forEach((button) => {
-    const active = button.dataset.pause === pause;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   });
@@ -286,7 +270,6 @@ function applyExpressivePreset() {
   setSliderValue(el.exRange, el.exNum, 0.8);
   setSliderValue(el.cfgRange, el.cfgNum, 0.35);
   setSliderValue(el.tempRange, el.tempNum, 0.9);
-  setPause('marked');
   savePrefs();
   toast('İfadeli ayarlar uygulandı: exaggeration 0.80 · CFG 0.35 · temperature 0.90');
 }
@@ -576,7 +559,6 @@ async function generate() {
   form.append('exaggeration', parseFloat(el.exRange.value).toFixed(2));
   form.append('cfg_weight', parseFloat(el.cfgRange.value).toFixed(2));
   form.append('temperature', parseFloat(el.tempRange.value).toFixed(2));
-  form.append('pause_style', state.pause);
   form.append('voice', state.voice);
   if (state.reference) form.append('reference', state.reference, state.reference.name);
 
@@ -628,7 +610,13 @@ async function pollJob(jobId) {
       setBusy(false);
       await loadClip(job.result);
       await loadHistory();
-      toast('Ses hazır. Dinleyebilir veya WAV olarak indirebilirsin.', 'success');
+      if (job.result.incomplete) {
+        toast(`Üretim ${job.result.failed_segment}. segmentte durdu. Önceki ${job.result.chunks_completed} segment kısmi WAV olarak kaydedildi.`, 'error', 12000);
+      } else if (job.result.quality_fallback_segments?.length) {
+        toast(`Metnin tamamı üretildi. ${job.result.quality_fallback_segments.join(', ')}. segment(ler)de şüpheli ses veya tekrar uyarısı vardı; en uygun deneme kullanıldı, bu bölümleri dinleyerek kontrol et.`, 'info', 12000);
+      } else {
+        toast('Ses hazır. Dinleyebilir veya WAV olarak indirebilirsin.', 'success');
+      }
       return;
     }
 
@@ -838,6 +826,8 @@ function buildChips(clip) {
   else if (clip.voice === 'male') add('erkek ses');
   else if (clip.reference_duration) add('klon ses');
   if (clip.chunks > 1) add(`${clip.chunks} segment`);
+  if (clip.incomplete) add(`KISMİ · ${clip.chunks_completed}/${clip.chunks}`, true);
+  if (clip.quality_fallback_segments?.length) add(`${clip.quality_fallback_segments.length} bölüm kontrol et`, true);
 }
 
 async function loadClip(clip, autoplay = false) {
@@ -1094,10 +1084,6 @@ function init() {
     button.addEventListener('click', () => setLang(button.dataset.lang));
   });
 
-  // Pause profile
-  el.pauseButtons.forEach((button) => {
-    button.addEventListener('click', () => setPause(button.dataset.pause));
-  });
   el.expressivePreset.addEventListener('click', applyExpressivePreset);
 
   // Built-in demo voice

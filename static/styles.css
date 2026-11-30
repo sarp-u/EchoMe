@@ -720,21 +720,8 @@ textarea:focus {
   margin-bottom: 4px;
 }
 
-.pause-field {
+.preset-field {
   margin: -4px 0 24px;
-}
-
-.pause-field .label-row {
-  margin-bottom: 7px;
-}
-
-.pause-field .hint {
-  margin-top: 8px;
-}
-
-.pause-field .hint strong {
-  color: var(--text-soft);
-  font-weight: 600;
 }
 
 .link-btn {
